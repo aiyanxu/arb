@@ -2,14 +2,18 @@
 
 **[中文文档 / Chinese documentation → README.zh-CN.md](README.zh-CN.md)**
 
-Open-source two-venue perp arbitrage bot. One leg is always **Entropy**
-(the `io` builder dex on Hyperliquid); the other leg — the hedge — is one of:
+Open-source two-venue perp arbitrage bot. You pick two venues — a **base**
+(the reference leg, the premium's numerator) and a **hedge** — from:
 
-| `--hedge` | venue | quote | taker fee | protocol |
+| venue | kind | quote | taker fee | protocol |
 |---|---|---|---|---|
+| `entropy` | Hyperliquid `io` builder dex | — | 0 bps | HL l2Book, sync IOC settle |
 | `lighter` | Lighter mainnet | USDC | 0 bps | zkLighter ws (diff books, async settle) |
 | `lighter-rh` | Lighter Robinhood chain | **USDG** | 0 bps | zkLighter ws |
 | `tradexyz` | Hyperliquid trade.xyz dex | USDC | ~1 bps | HL l2Book, sync IOC settle |
+
+`--base` picks the reference leg (default `entropy`); `--hedge` picks the
+other and must differ.
 
 > **Referral links** — signing up through these supports this project:
 > - Entropy — Tier 4 referral, 100% rebates: <https://entropy.io/?r=yourquantguy>
@@ -34,15 +38,15 @@ The band is three numbers in `config.yaml`, derived by you from recorded
 data:
 
 ```
-premium_bps = (Entropy price / hedge price − 1) × 10 000
+premium_bps = (base price / hedge price − 1) × 10 000
 
-                          ┌──────────────  SELL entropy + BUY hedge
+                          ┌──────────────  SELL base + BUY hedge
 midline + upper  ───────────────────────────────────────────────────
                                        ▲
 midline          ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ┼ ─ ─   the premium's usual level
                                        ▼
 midline − lower  ───────────────────────────────────────────────────
-                          └──────────────  BUY entropy + SELL hedge
+                          └──────────────  BUY base + SELL hedge
 ```
 
 - `midline_bps` — where the premium normally sits. Cross-venue premiums are
@@ -51,18 +55,18 @@ midline − lower  ────────────────────�
   never unwind. Measure where the premium actually sits and type it in.
 - `upper_bps` / `lower_bps` — the entry bands on each side of the midline.
 
-Both hurdles are applied to **executable** prices (entropy bid vs hedge ask,
+Both hurdles are applied to **executable** prices (base bid vs hedge ask,
 and vice versa) and are **net of both venues' taker fees** — the engine adds
 fees on top before a slice qualifies. A full round trip therefore nets
 **≥ upper + lower bps after fees by construction**.
 
-One consequence worth understanding: with `midline_bps: 5`, the buy-entropy
+One consequence worth understanding: with `midline_bps: 5`, the buy-base
 hurdle is `lower − midline`, which can be **negative**. That is intentional —
-if entropy is persistently 5 bps rich, buying it at a 0 bps premium is 5 bps
+if the base is persistently 5 bps rich, buying it at a 0 bps premium is 5 bps
 cheap versus its own equilibrium, and that trade is the profitable unwind of
 an earlier sell at `midline + upper`. It also means a **wrong midline loses
 money**: if you type `midline_bps: 5` while the true premium sits at 0, the
-bot happily buys entropy at fair value all day. Measure first, then trade —
+bot happily buys the base at fair value all day. Measure first, then trade —
 that is what the recorder and analyzer are for.
 
 ## Quick start
@@ -76,9 +80,9 @@ cp .env.example .env                     # credentials — required to trade
 ```
 
 The markets are **not** in the config file — you state them explicitly on
-every start: `--symbol` (traded on both venues) and `--hedge` (one of
-`lighter`, `lighter-rh`, `tradexyz`; Entropy is always the
-other leg).
+every start: `--symbol` (traded on both venues), `--base` (reference leg,
+default `entropy`) and `--hedge` (one of the four venues; must differ from
+`--base`).
 
 There is **no paper mode** — the bot either collects data (`--record-only`)
 or trades live. Validate with recorded data and tiny position caps, not with
@@ -131,10 +135,10 @@ Once per second it samples both live books; once per minute it writes a row:
 | column | meaning |
 |---|---|
 | `minute_ts`, `time_utc` | minute start (epoch seconds, ISO UTC) |
-| `entropy_bid/ask`, `hedge_bid/ask` | last fresh top-of-book of the minute |
-| `premium_open/high/low/close/mean/std_bps` | mid-to-mid premium of Entropy over the hedge |
-| `sell_edge_mean/max_bps` | executable premium for SELL entropy (entropy bid / hedge ask − 1) |
-| `buy_edge_mean/max_bps` | executable premium for BUY entropy (hedge bid / entropy ask − 1) |
+| `base_bid/ask`, `hedge_bid/ask` | last fresh top-of-book of the minute |
+| `premium_open/high/low/close/mean/std_bps` | mid-to-mid premium of the base over the hedge |
+| `sell_edge_mean/max_bps` | executable premium for SELL base (base bid / hedge ask − 1) |
+| `buy_edge_mean/max_bps` | executable premium for BUY base (hedge bid / base ask − 1) |
 | `samples` | how many of the ~60 seconds both books were fresh |
 
 Recorded edges are pre-fee; the analyzer subtracts `--fees-bps` (pass the
@@ -160,10 +164,9 @@ left out fall back to `--symbol` unchanged.
 |---|---|---|
 | `thresholds.midline_bps` | premium center (measure it!) | — |
 | `thresholds.upper_bps` / `lower_bps` | entry bands (> 0) | — |
-| `entropy.dex` | Entropy's dex name on Hyperliquid | `io` |
-| `*.taker_fee_bps` | per-venue taker fee | 0.0 (tradexyz hedge: 1.0) |
-| `*.max_position_usd` | per-venue position cap | 1000 |
-| `*.max_orders_per_min` | per-venue send budget (sliding 60 s) | 120; lighter hedges 30 |
+| `base.*` / `hedge.*` (taker_fee_bps) | per-leg taker fee (role-keyed) | 0.0 (tradexyz leg: 1.0) |
+| `base.*` / `hedge.*` (max_position_usd) | per-leg position cap | 1000 |
+| `base.*` / `hedge.*` (max_orders_per_min) | per-leg send budget (sliding 60 s) | 120; Lighter legs 30 |
 | `sizing.take_fraction` | fraction of crossable depth taken | 0.5 |
 | `sizing.max_order_notional_usd` | per-slice cap | 500 |
 | `inventory.scale_bps` / `floor_frac` | inventory ladder (extra bps past `floor_frac` of the cap) | 10 / 0.5 |

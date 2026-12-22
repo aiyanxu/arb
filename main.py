@@ -27,7 +27,7 @@ import os
 import signal
 import sys
 
-from entropy_arb.config import HEDGE_VENUES, ConfigError, load_config
+from entropy_arb.config import VENUES, ConfigError, load_config
 from entropy_arb.engine import Engine
 
 
@@ -77,16 +77,18 @@ async def amain(cfg, record_only: bool, use_dashboard: bool, force_tty: bool,
 
 def main() -> None:
     p = argparse.ArgumentParser(
-        description="Two-venue LIVE arbitrage: Entropy vs Lighter mainnet / "
-                    "Lighter Robinhood / trade.xyz. Without --record-only, "
-                    "real orders are sent.")
+        description="Two-venue LIVE arbitrage: a base vs hedge venue picked "
+                    "from entropy / Lighter mainnet / Lighter Robinhood / "
+                    "trade.xyz. Without --record-only, real orders are sent.")
     p.add_argument("--symbol", required=True,
                    help="symbol traded on both venues, e.g. SNDK / "
                         "两个交易所共同交易的品种")
-    p.add_argument("--hedge", required=True, choices=HEDGE_VENUES,
-                   metavar="VENUE",
-                   help=f"hedge venue, one of: {', '.join(HEDGE_VENUES)} / "
-                        f"对冲腿，三选一")
+    p.add_argument("--base", default="entropy", choices=VENUES, metavar="VENUE",
+                   help=f"base venue (default: entropy), one of: "
+                        f"{', '.join(VENUES)} / 基准腿（默认 entropy），四选一")
+    p.add_argument("--hedge", required=True, choices=VENUES, metavar="VENUE",
+                   help=f"hedge venue, one of: {', '.join(VENUES)} / "
+                        f"对冲腿，四选一")
     p.add_argument("--config", default="config.yaml",
                    help="strategy config (default: config.yaml)")
     p.add_argument("--symbols", default="symbol.yaml",
@@ -108,7 +110,8 @@ def main() -> None:
     try:
         cfg = load_config(args.config, args.env_file,
                           symbol_file=args.symbols,
-                          symbol=args.symbol, hedge_venue=args.hedge)
+                          symbol=args.symbol, base_venue=args.base,
+                          hedge_venue=args.hedge)
     except ConfigError as e:
         print(f"config error: {e}", file=sys.stderr)
         sys.exit(2)

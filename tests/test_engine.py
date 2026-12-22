@@ -52,9 +52,9 @@ class StubVenue:
 def make_engine(**thr):
     cfg = make_cfg(**thr)
     eng = Engine(cfg)
-    eng.entropy = StubVenue("entropy", "ENTROPY")
+    eng.base = StubVenue("entropy", "ENTROPY")
     eng.hedge = StubVenue("hedge", "RH")
-    eng.venues = {"entropy": eng.entropy, "hedge": eng.hedge}
+    eng.venues = {eng.base.key: eng.base, eng.hedge.key: eng.hedge}
     eng._step, eng._min_base, eng._min_notional = 1e-4, 1e-4, 10.0
     return eng
 
@@ -65,10 +65,10 @@ def approx(a, b, tol=1e-9):
 
 def test_eff_threshold_directions():
     eng = make_engine(midline=5.0, upper=4.0, lower=3.0)
-    e, h = eng.entropy, eng.hedge
-    # sell entropy: hurdle = midline + upper = 9
+    e, h = eng.base, eng.hedge
+    # sell base: hurdle = midline + upper = 9
     approx(eng._eff_threshold(buy=h, sell=e), 9.0)
-    # buy entropy: hurdle = lower - midline = -2 (unwind side of a positive
+    # buy base: hurdle = lower - midline = -2 (unwind side of a positive
     # midline is deliberately cheap — that's what completes the round trip)
     approx(eng._eff_threshold(buy=e, sell=h), -2.0)
     # round trip nets upper + lower regardless of midline sign
@@ -81,14 +81,14 @@ def test_eff_threshold_directions():
 def test_inventory_ladder():
     eng = make_engine()
     eng.cfg.inventory_scale_bps, eng.cfg.inventory_floor_frac = 10.0, 0.5
-    e, h = eng.entropy, eng.hedge
+    e, h = eng.base, eng.hedge
     e.set_book(99.9, 100.1)   # mid 100
     h.set_book(99.9, 100.1)
     approx(eng._inv_add_bps(e, h), 0.0)          # flat: dead zone
     e.position = 90.0                             # long $9k of $10k cap
-    v = eng._inv_add_bps(e, h)                    # buying entropy adds long
+    v = eng._inv_add_bps(e, h)                    # buying base adds long
     assert 7.5 < v < 8.5, v                       # u=0.9 -> ~+8
-    approx(eng._inv_add_bps(h, e), 0.0)           # selling entropy reduces
+    approx(eng._inv_add_bps(h, e), 0.0)           # selling base reduces
     h.position = -90.0                            # hedge short $9k too
     v2 = eng._inv_add_bps(e, h)                   # both legs add -> max()
     assert abs(v2 - v) < 0.6, (v, v2)             # max, not sum
@@ -103,43 +103,43 @@ def run_scan(eng):
     return asyncio.run(go())
 
 
-def test_scan_fires_sell_entropy_above_band():
+def test_scan_fires_sell_base_above_band():
     eng = make_engine(midline=5.0, upper=4.0, lower=3.0)
-    # entropy 15 bps rich vs hedge: above midline+upper=9 -> sell entropy
-    eng.entropy.set_book(100.14, 100.16)
+    # base 15 bps rich vs hedge: above midline+upper=9 -> sell base
+    eng.base.set_book(100.14, 100.16)
     eng.hedge.set_book(99.99, 100.01)
     best = run_scan(eng)
     assert best is not None
     buy, sell, plan = best
-    assert sell.key == "entropy" and buy.key == "hedge"
+    assert sell is eng.base and buy is eng.hedge
     assert plan.exp_edge_usd > 0
 
 
 def test_scan_quiet_inside_band():
     eng = make_engine(midline=5.0, upper=4.0, lower=3.0)
-    # entropy 5 bps rich = exactly on the midline: inside the band, no trade
-    eng.entropy.set_book(100.04, 100.06)
+    # base 5 bps rich = exactly on the midline: inside the band, no trade
+    eng.base.set_book(100.04, 100.06)
     eng.hedge.set_book(99.99, 100.01)
     assert run_scan(eng) is None
 
 
-def test_scan_fires_buy_entropy_below_band():
+def test_scan_fires_buy_base_below_band():
     eng = make_engine(midline=5.0, upper=4.0, lower=3.0)
-    # entropy 5 bps CHEAP (premium -5): below midline-lower=+2 -> buy entropy
-    eng.entropy.set_book(99.94, 99.96)
+    # base 5 bps CHEAP (premium -5): below midline-lower=+2 -> buy base
+    eng.base.set_book(99.94, 99.96)
     eng.hedge.set_book(99.99, 100.01)
     best = run_scan(eng)
     assert best is not None
     buy, sell, plan = best
-    assert buy.key == "entropy" and sell.key == "hedge"
+    assert buy is eng.base and sell is eng.hedge
 
 
 def test_scan_respects_position_caps():
     eng = make_engine(midline=0.0, upper=1.0, lower=1.0)
-    eng.entropy.set_book(100.14, 100.16)
+    eng.base.set_book(100.14, 100.16)
     eng.hedge.set_book(99.99, 100.01)
-    eng.entropy.position = -100.0   # entropy already short at its cap
-    eng.entropy.cap_usd = 10000.0
+    eng.base.position = -100.0   # base already short at its cap
+    eng.base.cap_usd = 10000.0
     eng.hedge.position = 100.0
     eng.hedge.cap_usd = 10000.0
     assert run_scan(eng) is None

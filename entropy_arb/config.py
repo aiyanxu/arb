@@ -1,20 +1,20 @@
 """Configuration: strategy from a YAML file, credentials from .env, market
-selection (symbol + hedge venue) from the command line.
+selection (symbol + base/hedge venues) from the command line.
 
 The split is deliberate: config.yaml IS the strategy (thresholds, sizing,
 risk) and is safe to share/commit as an example; .env holds only secrets;
 which markets to trade is stated explicitly on every start (--symbol,
---hedge). Every YAML key is validated against the schema below, so a typo
-is an error rather than a setting that silently does nothing.
+--base, --hedge). Every YAML key is validated against the schema below, so a
+typo is an error rather than a setting that silently does nothing.
 
 Threshold model (fixed numbers the user derives from recorded minute data):
 
-    premium_bps = (entropy_price / hedge_price - 1) * 10_000
+    premium_bps = (base_price / hedge_price - 1) * 10_000
 
-    SELL entropy / BUY hedge  fires when the executable premium
-        (entropy bid over hedge ask) >= midline_bps + upper_bps
-    BUY entropy / SELL hedge  fires when the executable premium
-        (entropy ask under hedge bid) <= midline_bps - lower_bps
+    SELL base / BUY hedge  fires when the executable premium
+        (base bid over hedge ask) >= midline_bps + upper_bps
+    BUY base / SELL hedge  fires when the executable premium
+        (base ask under hedge bid) <= midline_bps - lower_bps
 
     Both hurdles are net of both venues' taker fees, so a full round trip
     nets >= (upper_bps + lower_bps) after fees by construction.
@@ -31,10 +31,26 @@ from dotenv import load_dotenv
 HL_API_URL = "https://api.hyperliquid.xyz"
 HL_WS_URL = "wss://api.hyperliquid.xyz/ws"   # official ws — the only HL feed used
 
-HEDGE_VENUES = ("lighter", "lighter-rh", "tradexyz")
+VENUES = ("entropy", "lighter", "lighter-rh", "tradexyz")
 
-# symbol.yaml venue keys: the entropy leg plus every --hedge choice.
-SYMBOL_VENUE_KEYS = ("entropy",) + HEDGE_VENUES
+# symbol.yaml venue keys == venue identities.
+SYMBOL_VENUE_KEYS = VENUES
+
+# Venue identity -> intrinsic properties. The dex name / Lighter profile are
+# part of the venue's identity, not config: entropy IS the "io" builder dex on
+# Hyperliquid, trade.xyz IS the "xyz" dex, lighter-rh IS the Robinhood chain.
+VENUE_SPECS = {
+    "entropy":    {"kind": "hl", "label": "ENTROPY", "hl_dex": "io",
+                   "fee_bps": 0.0, "orders_per_min": 120},
+    "tradexyz":   {"kind": "hl", "label": "XYZ", "hl_dex": "xyz",
+                   "fee_bps": 1.0, "orders_per_min": 120},
+    "lighter":    {"kind": "lighter", "label": "LIGHTER",
+                   "lighter_profile": "lighter",
+                   "fee_bps": 0.0, "orders_per_min": 30},
+    "lighter-rh": {"kind": "lighter", "label": "RH",
+                   "lighter_profile": "lighter-rh",
+                   "fee_bps": 0.0, "orders_per_min": 30},
+}
 
 
 @dataclass(frozen=True)
@@ -82,7 +98,7 @@ class HLCreds:
 
 @dataclass
 class VenueConf:
-    key: str                  # "entropy" | "hedge"
+    key: str                  # venue identity: "entropy" | "lighter" | ...
     kind: str                 # "hl" | "lighter"
     label: str                # human name for logs, e.g. "ENTROPY", "RH"
     symbol: str
@@ -100,9 +116,10 @@ class VenueConf:
 @dataclass
 class Config:
     symbol: str
+    base_venue: str
     hedge_venue: str
     symbols: Dict[str, str]      # venue_key -> resolved ticker (see symbol.yaml)
-    entropy: VenueConf
+    base: VenueConf
     hedge: VenueConf
     # thresholds (the whole signal)
     midline_bps: float
@@ -143,7 +160,7 @@ class Config:
 
     @property
     def creds_complete(self) -> bool:
-        for v in (self.entropy, self.hedge):
+        for v in (self.base, self.hedge):
             if v.kind == "hl" and not (v.hl_creds and v.hl_creds.complete):
                 return False
             if v.kind == "lighter" and not (v.lighter_creds
@@ -161,8 +178,7 @@ _SCHEMA: Dict[str, Any] = {
         "upper_bps": float,
         "lower_bps": float,
     },
-    "entropy": {
-        "dex": str,
+    "base": {
         "taker_fee_bps": float,
         "max_position_usd": float,
         "max_orders_per_min": int,
@@ -300,9 +316,46 @@ def _load_symbols(symbol_file: str) -> Dict[str, Dict[str, str]]:
     return out
 
 
+def _hl_creds(venue_key: str) -> HLCreds:
+    if venue_key == "tradexyz":
+        return HLCreds(
+            _env_s("HL_PRIVATE_KEY_XYZ") or _env_s("HL_PRIVATE_KEY"),
+            _env_s("HL_ACCOUNT_ADDRESS_XYZ") or _env_s("HL_ACCOUNT_ADDRESS"))
+    return HLCreds(_env_s("HL_PRIVATE_KEY"), _env_s("HL_ACCOUNT_ADDRESS"))
+
+
+def _lighter_creds(venue_key: str) -> LighterCreds:
+    suffix = "_RH" if venue_key == "lighter-rh" else ""
+    return LighterCreds(
+        _env_i(f"LIGHTER{suffix}_ACCOUNT_INDEX") or _env_i("LIGHTER_ACCOUNT_INDEX"),
+        _env_i(f"LIGHTER{suffix}_API_KEY_INDEX") or _env_i("LIGHTER_API_KEY_INDEX"),
+        _env_s(f"LIGHTER{suffix}_API_PRIVATE_KEY") or _env_s("LIGHTER_API_PRIVATE_KEY"))
+
+
+def _make_venue_conf(role: str, venue_key: str, symbol: str,
+                     raw: Dict[str, Any]) -> VenueConf:
+    """Build one leg's VenueConf from its venue identity + role section."""
+    spec = VENUE_SPECS[venue_key]
+    kwargs: Dict[str, Any] = {}
+    if spec["kind"] == "hl":
+        kwargs["hl_dex"] = spec["hl_dex"]
+        kwargs["hl_creds"] = _hl_creds(venue_key)
+    else:
+        kwargs["lighter_profile"] = LIGHTER_PROFILES[spec["lighter_profile"]]
+        kwargs["lighter_creds"] = _lighter_creds(venue_key)
+    return VenueConf(
+        key=venue_key, kind=spec["kind"], label=spec["label"], symbol=symbol,
+        fee_bps=float(_get(raw, role, "taker_fee_bps", spec["fee_bps"])),
+        cap_usd=float(_get(raw, role, "max_position_usd", 1000.0)),
+        orders_per_min=int(_get(raw, role, "max_orders_per_min",
+                                spec["orders_per_min"])),
+        **kwargs)
+
+
 def load_config(config_file: str = "config.yaml", env_file: str = ".env",
                 symbol_file: str = "symbol.yaml", *,
-                symbol: str, hedge_venue: str) -> Config:
+                symbol: str, base_venue: str = "entropy",
+                hedge_venue: str) -> Config:
     load_dotenv(env_file)
     try:
         with open(config_file) as fh:
@@ -318,10 +371,14 @@ def load_config(config_file: str = "config.yaml", env_file: str = ".env",
     if not symbol:
         raise ConfigError("--symbol is required, e.g. --symbol SNDK / "
                           "必须用 --symbol 指定交易品种")
-    if hedge_venue not in HEDGE_VENUES:
+    for flag, v in (("--base", base_venue), ("--hedge", hedge_venue)):
+        if v not in VENUES:
+            raise ConfigError(
+                f"{flag} must be one of {list(VENUES)}, got {v!r} / "
+                f"{flag} 必须是 {list(VENUES)} 之一")
+    if base_venue == hedge_venue:
         raise ConfigError(
-            f"--hedge must be one of {list(HEDGE_VENUES)}, got "
-            f"{hedge_venue!r} / --hedge 必须是 {list(HEDGE_VENUES)} 之一")
+            "--base and --hedge must differ / --base 与 --hedge 必须不同")
 
     symbols_raw = _load_symbols(symbol_file)
     symbols = {k: (symbols_raw.get(symbol) or {}).get(k) or symbol
@@ -344,54 +401,15 @@ def load_config(config_file: str = "config.yaml", env_file: str = ".env",
                           "more than the profitable depth loses money on the "
                           "tail / 必须在 (0, 1] 之间")
 
-    entropy_dex = _get(raw, "entropy", "dex", "io")
-    if hedge_venue == "tradexyz" and entropy_dex == "xyz":
-        raise ConfigError("entropy.dex 'xyz' with hedge_venue 'tradexyz' is "
-                          "the same market on both legs / 两条腿是同一个市场")
-
-    entropy_hl_creds = HLCreds(_env_s("HL_PRIVATE_KEY"),
-                               _env_s("HL_ACCOUNT_ADDRESS"))
-    entropy = VenueConf(
-        key="entropy", kind="hl", label="ENTROPY",
-        symbol=symbols["entropy"],
-        fee_bps=float(_get(raw, "entropy", "taker_fee_bps", 0.0)),
-        cap_usd=float(_get(raw, "entropy", "max_position_usd", 1000.0)),
-        orders_per_min=int(_get(raw, "entropy", "max_orders_per_min", 120)),
-        hl_dex=entropy_dex,
-        hl_creds=entropy_hl_creds,
-    )
-
-    if hedge_venue == "tradexyz":
-        hedge = VenueConf(
-            key="hedge", kind="hl", label="XYZ",
-            symbol=symbols["tradexyz"],
-            fee_bps=float(_get(raw, "hedge", "taker_fee_bps", 1.0)),
-            cap_usd=float(_get(raw, "hedge", "max_position_usd", 1000.0)),
-            orders_per_min=int(_get(raw, "hedge", "max_orders_per_min", 120)),
-            hl_dex="xyz",
-            hl_creds=HLCreds(
-                _env_s("HL_PRIVATE_KEY_XYZ") or _env_s("HL_PRIVATE_KEY"),
-                _env_s("HL_ACCOUNT_ADDRESS_XYZ") or _env_s("HL_ACCOUNT_ADDRESS")),
-        )
-    else:
-        hedge = VenueConf(
-            key="hedge", kind="lighter",
-            label="LIGHTER" if hedge_venue == "lighter" else "RH",
-            symbol=symbols[hedge_venue],
-            fee_bps=float(_get(raw, "hedge", "taker_fee_bps", 0.0)),
-            cap_usd=float(_get(raw, "hedge", "max_position_usd", 1000.0)),
-            orders_per_min=int(_get(raw, "hedge", "max_orders_per_min", 30)),
-            lighter_profile=LIGHTER_PROFILES[hedge_venue],
-            lighter_creds=LighterCreds(_env_i("LIGHTER_ACCOUNT_INDEX"),
-                                       _env_i("LIGHTER_API_KEY_INDEX"),
-                                       _env_s("LIGHTER_API_PRIVATE_KEY")),
-        )
+    base = _make_venue_conf("base", base_venue, symbols[base_venue], raw)
+    hedge = _make_venue_conf("hedge", hedge_venue, symbols[hedge_venue], raw)
 
     return Config(
         symbol=symbol,
+        base_venue=base_venue,
         hedge_venue=hedge_venue,
         symbols=symbols,
-        entropy=entropy,
+        base=base,
         hedge=hedge,
         midline_bps=float(thr["midline_bps"]),
         upper_bps=upper,

@@ -2,14 +2,17 @@
 
 **[English documentation / 英文文档 → README.md](README.md)**
 
-开源双交易所永续合约套利机器人。其中一条腿永远是 **Entropy**（Hyperliquid 上的
-`io` builder dex）；另一条腿（对冲腿）三选一：
+开源双交易所永续合约套利机器人。从下面四个交易所中任选两个——一个 **base**
+（基准腿，溢价的分子）和一个对冲腿：
 
-| `--hedge` | 交易所 | 计价货币 | 吃单费 | 协议 |
+| 交易所 | 类型 | 计价货币 | 吃单费 | 协议 |
 |---|---|---|---|---|
+| `entropy` | Hyperliquid `io` builder dex | — | 0 bps | HL l2Book，IOC 同步结算 |
 | `lighter` | Lighter 主网 | USDC | 0 bps | zkLighter ws（增量订单簿，异步结算） |
 | `lighter-rh` | Lighter Robinhood 链 | **USDG** | 0 bps | zkLighter ws |
 | `tradexyz` | Hyperliquid trade.xyz dex | USDC | ~1 bps | HL l2Book，IOC 同步结算 |
+
+`--base` 指定基准腿（默认 `entropy`）；`--hedge` 指定另一条腿，二者不可相同。
 
 > **推荐链接** —— 通过以下链接注册即可支持本项目：
 > - Entropy — Tier 4 推荐，100% 返佣：<https://entropy.io/?r=yourquantguy>
@@ -30,15 +33,15 @@ CSV 数据**，配套的分析工具可以直接把这些数据变成策略所�
 整个信号就是 `config.yaml` 里三个数字，由你根据采集的数据自己设定：
 
 ```
-premium_bps =（Entropy 价格 / 对冲腿价格 − 1）× 10 000
+premium_bps =（base 价格 / 对冲腿价格 − 1）× 10 000
 
-                          ┌──────────────  卖出 Entropy + 买入对冲腿
+                          ┌──────────────  卖出 base + 买入对冲腿
 midline + upper  ───────────────────────────────────────────────────
                                        ▲
 midline          ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ┼ ─ ─   溢价的长期中枢
                                        ▼
 midline − lower  ───────────────────────────────────────────────────
-                          └──────────────  买入 Entropy + 卖出对冲腿
+                          └──────────────  买入 base + 卖出对冲腿
 ```
 
 - `midline_bps` —— 溢价的常态水平。跨所溢价几乎从不以零为中心（预言机不同、
@@ -46,16 +49,16 @@ midline − lower  ────────────────────�
   永远无法平仓。请实际测量溢价所在的位置，然后填入。
 - `upper_bps` / `lower_bps` —— 中枢上下两侧的入场带宽。
 
-两个方向的门槛都作用于**可实际成交的价格**（Entropy 买一 对 对冲腿卖一，
+两个方向的门槛都作用于**可实际成交的价格**（base 买一 对 对冲腿卖一，
 反之亦然），并且是**扣除双边吃单手续费之后的净门槛**——引擎会在阈值之上
 另行叠加手续费。因此一次完整往返扣费后**净赚 ≥ upper + lower bps**，这是
 结构上保证的。
 
-有一点必须理解：当 `midline_bps: 5` 时，买入 Entropy 的门槛是
-`lower − midline`，可能为**负数**。这是有意为之——如果 Entropy 长期贵 5 bps，
+有一点必须理解：当 `midline_bps: 5` 时，买入 base 的门槛是
+`lower − midline`，可能为**负数**。这是有意为之——如果 base 长期贵 5 bps，
 那么在溢价为 0 时买入它，相对其自身均衡水平就是便宜了 5 bps，这笔交易正是
 此前在 `midline + upper` 处卖出的获利平仓。这同时意味着**中枢填错就是亏钱
-策略**：若真实溢价中枢是 0 而你填了 5，机器人会整天以公允价买入 Entropy。
+策略**：若真实溢价中枢是 0 而你填了 5，机器人会整天以公允价买入 base。
 先测量、再交易——数据采集器和分析工具就是为此而生。
 
 ## 快速开始
@@ -69,9 +72,8 @@ cp .env.example .env                     # 密钥——交易必填
 ```
 
 交易哪个市场**不在**配置文件中——每次启动时用命令行参数显式指定：
-`--symbol`（两个交易所共同交易的品种）和 `--hedge`（三选一：
-`lighter`、`lighter-rh`、`tradexyz`；Entropy 永远是
-另一条腿）。
+`--symbol`（两个交易所共同交易的品种）、`--base`（基准腿，默认 `entropy`）
+和 `--hedge`（四选一，且必须与 `--base` 不同）。
 
 本机器人**没有模拟盘**——要么采集数据（`--record-only`），要么实盘交易。
 请用采集的数据和最小的仓位上限来验证策略，而不是模拟成交。
@@ -121,10 +123,10 @@ uv run main.py --symbol SNDK --hedge lighter-rh
 | 列 | 含义 |
 |---|---|
 | `minute_ts`, `time_utc` | 分钟起点（epoch 秒 / ISO UTC） |
-| `entropy_bid/ask`, `hedge_bid/ask` | 该分钟最后一次有效盘口 |
-| `premium_open/high/low/close/mean/std_bps` | Entropy 相对对冲腿的中间价溢价 |
-| `sell_edge_mean/max_bps` | 卖出 Entropy 方向的可成交溢价（Entropy 买一 / 对冲腿卖一 − 1） |
-| `buy_edge_mean/max_bps` | 买入 Entropy 方向的可成交溢价（对冲腿买一 / Entropy 卖一 − 1） |
+| `base_bid/ask`, `hedge_bid/ask` | 该分钟最后一次有效盘口 |
+| `premium_open/high/low/close/mean/std_bps` | base 相对对冲腿的中间价溢价 |
+| `sell_edge_mean/max_bps` | 卖出 base 方向的可成交溢价（base 买一 / 对冲腿卖一 − 1） |
+| `buy_edge_mean/max_bps` | 买入 base 方向的可成交溢价（对冲腿买一 / base 卖一 − 1） |
 | `samples` | 该分钟约 60 秒中两边盘口同时有效的秒数 |
 
 采集的 edge 为费前口径；分析工具在统计触发频率前会先扣除 `--fees-bps`
@@ -135,7 +137,7 @@ uv run main.py --symbol SNDK --hedge lighter-rh
 ## 配置说明
 
 策略在 `config.yaml`（严格校验——未知键名直接报错），密钥在 `.env`。
-交易市场由命令行指定（`--symbol`、`--hedge`）。完整的双语注释参考：
+交易市场由命令行指定（`--symbol`、`--base`、`--hedge`）。完整的双语注释参考：
 [config.example.yaml](config.example.yaml)。核心项：
 
 当两个交易所对同一品种命名不一致时，新增 `symbol.yaml`（复制
@@ -147,10 +149,9 @@ uv run main.py --symbol SNDK --hedge lighter-rh
 |---|---|---|
 | `thresholds.midline_bps` | 溢价中枢（必须实测！） | — |
 | `thresholds.upper_bps` / `lower_bps` | 入场带宽（> 0） | — |
-| `entropy.dex` | Entropy 在 Hyperliquid 上的 dex 名 | `io` |
-| `*.taker_fee_bps` | 各所吃单费 | 0.0（tradexyz 对冲腿：1.0） |
-| `*.max_position_usd` | 各所持仓上限 | 1000 |
-| `*.max_orders_per_min` | 各所每分钟下单预算（滑动 60 秒） | 120；Lighter 对冲腿 30 |
+| `base.*` / `hedge.*`（taker_fee_bps） | 各腿吃单费（按角色） | 0.0（tradexyz 腿：1.0） |
+| `base.*` / `hedge.*`（max_position_usd） | 各腿持仓上限 | 1000 |
+| `base.*` / `hedge.*`（max_orders_per_min） | 各腿每分钟下单预算（滑动 60 秒） | 120；Lighter 腿 30 |
 | `sizing.take_fraction` | 吃掉可套利深度的比例 | 0.5 |
 | `sizing.max_order_notional_usd` | 单笔名义上限 | 500 |
 | `inventory.scale_bps` / `floor_frac` | 库存阶梯（仓位超过上限的 `floor_frac` 后额外加价） | 10 / 0.5 |
