@@ -130,7 +130,7 @@ class HLVenue:
         except ImportError as e:
             raise RuntimeError(
                 "live trading on Hyperliquid needs the official SDK — "
-                "pip install -r requirements-live.txt "
+                "uv sync --extra live "
                 "(hyperliquid-python-sdk)") from e
         self._signing = hl_signing
         self.account = HLAccount(c.private_key, c.account_address, self.api_url)

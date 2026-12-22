@@ -69,8 +69,7 @@ that is what the recorder and analyzer are for.
 
 ```bash
 git clone https://github.com/your-quantguy/entropy-arb.git && cd entropy-arb
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt          # data collection needs only this
+uv sync            # data collection needs only this (creates .venv)
 
 cp config.example.yaml config.yaml       # the strategy (thresholds, sizing, risk)
 cp .env.example .env                     # credentials — required to trade
@@ -88,7 +87,7 @@ simulated fills.
 **1. Collect data first** (no credentials needed):
 
 ```bash
-python3 main.py --record-only --symbol SNDK --hedge lighter-rh
+uv run main.py --record-only --symbol SNDK --hedge lighter-rh
 ```
 
 Let it run for at least a few hours (a day is better — premiums have
@@ -97,7 +96,7 @@ intraday regimes). It writes `logs/minutes.csv`.
 **2. Analyze and set your thresholds:**
 
 ```bash
-python3 tools/analyze.py
+uv run tools/analyze.py
 ```
 
 It prints the premium distribution, how often each candidate band would have
@@ -107,8 +106,8 @@ fired, and a ready-to-paste `thresholds:` block for `config.yaml`.
 the smallest position caps that clear the venue minimums:
 
 ```bash
-pip install -r requirements-live.txt
-python3 main.py --symbol SNDK --hedge lighter-rh
+uv sync --extra live
+uv run main.py --symbol SNDK --hedge lighter-rh
 ```
 
 Running without `--record-only` sends real orders immediately once both
@@ -214,7 +213,7 @@ entropy_arb/engine.py    the two-venue strategy loop
 entropy_arb/dashboard.py Rich terminal dashboard
 entropy_arb/recorder.py  1-minute orderbook bars
 tools/analyze.py         minutes.csv -> suggested thresholds
-tests/                   python3 -m pytest tests/
+tests/                   uv run --extra dev pytest tests/
 ```
 
 ## Known risks

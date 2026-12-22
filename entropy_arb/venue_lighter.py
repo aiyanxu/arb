@@ -208,7 +208,7 @@ class LighterVenue:
         except ImportError as e:
             raise RuntimeError(
                 "live trading on Lighter needs the official SDK — "
-                "pip install -r requirements-live.txt "
+                "uv sync --extra live "
                 "(git+https://github.com/elliottech/lighter-python.git)") from e
         signer = SignerClient(
             url=self.profile.api_url,

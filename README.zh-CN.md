@@ -62,8 +62,7 @@ midline − lower  ────────────────────�
 
 ```bash
 git clone https://github.com/your-quantguy/entropy-arb.git && cd entropy-arb
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt          # 数据采集只需要这些
+uv sync            # 数据采集只需要这些（自动创建 .venv）
 
 cp config.example.yaml config.yaml       # 策略配置（阈值、规模、风控）
 cp .env.example .env                     # 密钥——交易必填
@@ -80,7 +79,7 @@ cp .env.example .env                     # 密钥——交易必填
 **第一步：先采集数据**（不需要任何密钥）：
 
 ```bash
-python3 main.py --record-only --symbol SNDK --hedge lighter-rh
+uv run main.py --record-only --symbol SNDK --hedge lighter-rh
 ```
 
 至少运行几个小时（最好一整天——溢价存在日内规律），数据写入
@@ -89,7 +88,7 @@ python3 main.py --record-only --symbol SNDK --hedge lighter-rh
 **第二步：分析数据、设定阈值：**
 
 ```bash
-python3 tools/analyze.py
+uv run tools/analyze.py
 ```
 
 它会输出溢价分布、各档带宽的历史触发频率，以及可直接粘贴进
@@ -99,8 +98,8 @@ python3 tools/analyze.py
 交易所最小名义的水平开始：
 
 ```bash
-pip install -r requirements-live.txt
-python3 main.py --symbol SNDK --hedge lighter-rh
+uv sync --extra live
+uv run main.py --symbol SNDK --hedge lighter-rh
 ```
 
 不带 `--record-only` 运行时，只要两边行情就绪且溢价越过带宽，就会立即
@@ -198,7 +197,7 @@ entropy_arb/engine.py    双交易所策略主循环
 entropy_arb/dashboard.py Rich 终端仪表盘
 entropy_arb/recorder.py  分钟级盘口数据采集
 tools/analyze.py         minutes.csv -> 阈值建议
-tests/                   python3 -m pytest tests/
+tests/                   uv run --extra dev pytest tests/
 ```
 
 ## 已知风险

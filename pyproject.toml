@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "entropy-arb"
+description = "Open-source two-venue perp arbitrage bot — Entropy vs one hedge venue"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+dynamic = ["version"]
+
+# base dependencies — enough for --record-only data collection;
+# live trading additionally needs the `live` extra.
+dependencies = [
+    "aiohttp>=3.9",
+    "websockets>=12.0",
+    "python-dotenv>=1.0",
+    "PyYAML>=6.0",
+    "rich>=13.0",
+]
+
+[project.optional-dependencies]
+# live-trading dependencies (transaction signing SDKs).
+# Install with: pip install -e '.[live]'
+live = [
+    "hyperliquid-python-sdk>=0.9",
+    "eth-account>=0.10",
+    # Installs from the SDK's current main; for reproducible deploys, append a
+    # known-good commit: ...lighter-python.git@<commit-sha>
+    "lighter-sdk @ git+https://github.com/elliottech/lighter-python.git",
+]
+# test dependencies
+dev = [
+    "pytest>=7.0",
+]
+
+[tool.setuptools]
+packages = ["entropy_arb"]
+
+[tool.setuptools.dynamic]
+version = { attr = "entropy_arb.__version__" }

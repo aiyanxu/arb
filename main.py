@@ -121,7 +121,7 @@ def main() -> None:
             from entropy_arb.dashboard import BufferLogHandler
         except ImportError:
             print("`rich` is not installed — falling back to plain logs "
-                  "(pip install -r requirements.txt)", file=sys.stderr)
+                  "(uv sync)", file=sys.stderr)
             use_dashboard = False
     if use_dashboard:
         log_buffer = BufferLogHandler()
