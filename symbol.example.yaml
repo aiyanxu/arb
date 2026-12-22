@@ -1,0 +1,26 @@
+# Per-venue symbol mapping / 跨交易所品种名映射
+#
+#   cp symbol.example.yaml symbol.yaml    then edit / 复制后修改
+#
+# The top-level key is the name you pass with --symbol, matched exactly
+# (case-sensitive). Each venue you leave out falls back to --symbol unchanged,
+# so you only need to fill the venues whose ticker differs.
+# 顶层 key 是 --symbol 传入的品种名，大小写敏感、逐字符匹配。未填写的交易所
+# 回退到 --symbol 原文，因此只需填写命名有差异的交易所。
+#
+# Venue keys (fixed) / 交易所键（固定）:
+#   entropy     Entropy dex on Hyperliquid (io)
+#   lighter     Lighter mainnet
+#   lighter-rh  Lighter Robinhood chain
+#   tradexyz    trade.xyz dex on Hyperliquid (xyz)
+#
+# The value is the ticker as it appears in that venue's market list (bare
+# ticker, no "io:"/"xyz:" prefix on Hyperliquid).
+# 值是各交易所市场列表里出现的 ticker（Hyperliquid 上写裸 ticker，不带
+# io:/xyz: 前缀）。
+
+# SNDK:
+#   entropy: SNDK
+#   lighter: SNDK-PERP
+#   lighter-rh: SNDK
+#   tradexyz: SNDK

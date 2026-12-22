@@ -35,6 +35,13 @@ def load(yaml_text: str, symbol="SNDK", hedge="lighter-rh"):
                        symbol=symbol, hedge_venue=hedge)
 
 
+def load_sym(symbol_yaml: str, symbol="SNDK", hedge="lighter-rh"):
+    """Load MINIMAL config with a symbol.yaml override written from text."""
+    return load_config(write_tmp(MINIMAL), NO_ENV,
+                       symbol_file=write_tmp(symbol_yaml),
+                       symbol=symbol, hedge_venue=hedge)
+
+
 def test_example_config_loads():
     cfg = load_config(EXAMPLE, NO_ENV,
                       symbol="SNDK", hedge_venue="lighter-rh")
@@ -100,6 +107,64 @@ def test_nonpositive_band():
     expect_error("thresholds:\n"
                  "  midline_bps: 5\n  upper_bps: 0\n  lower_bps: 3\n",
                  "must be > 0")
+
+
+SYMBOLS_FULL = """
+SNDK:
+  entropy: SNDK
+  lighter: SNDK-PERP
+  lighter-rh: SNDK-RH
+  tradexyz: SNDK-XYZ
+"""
+
+
+def test_symbol_mapping_hit():
+    cfg = load_sym(SYMBOLS_FULL, hedge="lighter-rh")
+    assert cfg.entropy.symbol == "SNDK"
+    assert cfg.hedge.symbol == "SNDK-RH"
+    assert cfg.symbols == {"entropy": "SNDK", "lighter": "SNDK-PERP",
+                           "lighter-rh": "SNDK-RH", "tradexyz": "SNDK-XYZ"}
+    # the tradexyz hedge leg resolves from the same file
+    cfg2 = load_sym(SYMBOLS_FULL, hedge="tradexyz")
+    assert cfg2.hedge.symbol == "SNDK-XYZ"
+
+
+def test_symbol_mapping_partial():
+    # only the hedge venue differs; entropy falls back to --symbol
+    cfg = load_sym("SNDK:\n  lighter-rh: SNDK-RH\n", hedge="lighter-rh")
+    assert cfg.entropy.symbol == "SNDK"
+    assert cfg.hedge.symbol == "SNDK-RH"
+
+
+def test_symbol_mapping_missing_file():
+    cfg = load_config(
+        write_tmp(MINIMAL), NO_ENV,
+        symbol_file=os.path.join(tempfile.gettempdir(),
+                                 "entropy-arb-no-such-symbols.yaml"),
+        symbol="SNDK", hedge_venue="lighter-rh")
+    assert cfg.entropy.symbol == "SNDK" and cfg.hedge.symbol == "SNDK"
+
+
+def test_symbol_mapping_case_sensitive():
+    # lowercase key must not match --symbol SNDK
+    cfg = load_sym("sndk:\n  lighter-rh: SNDK-RH\n")
+    assert cfg.entropy.symbol == "SNDK" and cfg.hedge.symbol == "SNDK"
+
+
+def expect_sym_error(symbol_yaml: str, needle: str):
+    try:
+        load_sym(symbol_yaml)
+    except ConfigError as e:
+        assert needle in str(e), f"{needle!r} not in {e}"
+        return
+    raise AssertionError(f"expected ConfigError containing {needle!r}")
+
+
+def test_symbol_mapping_errors():
+    expect_sym_error("SNDK:\n  lighter-rh: \"\"\n", "non-empty")
+    expect_sym_error("SNDK:\n  binance: SNDK\n", "unknown venue key 'binance'")
+    expect_sym_error("SNDK:\n  lighter-rh: 123\n", "must be a string")
+    expect_sym_error("- not-a-map\n", "must be a mapping")
 
 
 if __name__ == "__main__":

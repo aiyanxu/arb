@@ -89,6 +89,8 @@ def main() -> None:
                         f"对冲腿，三选一")
     p.add_argument("--config", default="config.yaml",
                    help="strategy config (default: config.yaml)")
+    p.add_argument("--symbols", default="symbol.yaml",
+                   help="per-venue symbol mapping (default: symbol.yaml)")
     p.add_argument("--env-file", default=".env",
                    help="credentials file (default: .env)")
     p.add_argument("--record-only", action="store_true",
@@ -105,6 +107,7 @@ def main() -> None:
 
     try:
         cfg = load_config(args.config, args.env_file,
+                          symbol_file=args.symbols,
                           symbol=args.symbol, hedge_venue=args.hedge)
     except ConfigError as e:
         print(f"config error: {e}", file=sys.stderr)

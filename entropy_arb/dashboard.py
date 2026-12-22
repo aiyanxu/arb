@@ -366,7 +366,7 @@ class Dashboard:
         t.add_column(self._t("time"),
                      footer=Text(self._t("Σ last {n}", n=len(rows)),
                                  style="dim"))
-        t.add_column(self._t("direction"))
+        t.add_column(self._t("direction"), min_width=13)
         t.add_column(self._t("qty"), justify="right")
         t.add_column(self._t("notional"), justify="right")
         t.add_column(self._t("prem bps"), justify="right")

@@ -33,6 +33,9 @@ HL_WS_URL = "wss://api.hyperliquid.xyz/ws"   # official ws — the only HL feed 
 
 HEDGE_VENUES = ("lighter", "lighter-rh", "tradexyz")
 
+# symbol.yaml venue keys: the entropy leg plus every --hedge choice.
+SYMBOL_VENUE_KEYS = ("entropy",) + HEDGE_VENUES
+
 
 @dataclass(frozen=True)
 class LighterProfile:
@@ -98,6 +101,7 @@ class VenueConf:
 class Config:
     symbol: str
     hedge_venue: str
+    symbols: Dict[str, str]      # venue_key -> resolved ticker (see symbol.yaml)
     entropy: VenueConf
     hedge: VenueConf
     # thresholds (the whole signal)
@@ -252,7 +256,52 @@ def _env_i(name: str) -> Optional[int]:
 
 # -------------------------------------------------------------------- loading
 
-def load_config(config_file: str = "config.yaml", env_file: str = ".env", *,
+def _load_symbols(symbol_file: str) -> Dict[str, Dict[str, str]]:
+    """Load symbol.yaml: canonical --symbol -> {venue_key: ticker}.
+
+    A missing file is not an error — every venue then uses --symbol verbatim.
+    Keys are case-sensitive and must equal --symbol exactly.
+    """
+    try:
+        with open(symbol_file) as fh:
+            raw = yaml.safe_load(fh)
+    except FileNotFoundError:
+        return {}
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ConfigError(f"symbol file '{symbol_file}' must be a mapping, "
+                          f"got {type(raw).__name__!r}")
+    out: Dict[str, Dict[str, str]] = {}
+    for sym, mapping in raw.items():
+        if not isinstance(sym, str) or not sym.strip():
+            raise ConfigError(f"symbol file '{symbol_file}': symbol key must "
+                              f"be a non-empty string, got {sym!r}")
+        if not isinstance(mapping, dict):
+            raise ConfigError(f"symbol file '{symbol_file}': {sym!r} must map "
+                              f"to a dict of venue -> ticker")
+        per: Dict[str, str] = {}
+        for venue_key, val in mapping.items():
+            if venue_key not in SYMBOL_VENUE_KEYS:
+                raise ConfigError(
+                    f"symbol file '{symbol_file}': {sym!r} has unknown venue "
+                    f"key {venue_key!r} (valid: {list(SYMBOL_VENUE_KEYS)})")
+            if not isinstance(val, str):
+                raise ConfigError(f"symbol file '{symbol_file}': "
+                                  f"{sym}.{venue_key} must be a string, got "
+                                  f"{val!r}")
+            ticker = val.strip()
+            if not ticker:
+                raise ConfigError(f"symbol file '{symbol_file}': "
+                                  f"{sym}.{venue_key} must be a non-empty "
+                                  f"string")
+            per[venue_key] = ticker
+        out[sym] = per
+    return out
+
+
+def load_config(config_file: str = "config.yaml", env_file: str = ".env",
+                symbol_file: str = "symbol.yaml", *,
                 symbol: str, hedge_venue: str) -> Config:
     load_dotenv(env_file)
     try:
@@ -273,6 +322,10 @@ def load_config(config_file: str = "config.yaml", env_file: str = ".env", *,
         raise ConfigError(
             f"--hedge must be one of {list(HEDGE_VENUES)}, got "
             f"{hedge_venue!r} / --hedge 必须是 {list(HEDGE_VENUES)} 之一")
+
+    symbols_raw = _load_symbols(symbol_file)
+    symbols = {k: (symbols_raw.get(symbol) or {}).get(k) or symbol
+               for k in SYMBOL_VENUE_KEYS}
 
     thr = raw.get("thresholds") or {}
     for k in ("midline_bps", "upper_bps", "lower_bps"):
@@ -300,7 +353,7 @@ def load_config(config_file: str = "config.yaml", env_file: str = ".env", *,
                                _env_s("HL_ACCOUNT_ADDRESS"))
     entropy = VenueConf(
         key="entropy", kind="hl", label="ENTROPY",
-        symbol=symbol,
+        symbol=symbols["entropy"],
         fee_bps=float(_get(raw, "entropy", "taker_fee_bps", 0.0)),
         cap_usd=float(_get(raw, "entropy", "max_position_usd", 1000.0)),
         orders_per_min=int(_get(raw, "entropy", "max_orders_per_min", 120)),
@@ -311,7 +364,7 @@ def load_config(config_file: str = "config.yaml", env_file: str = ".env", *,
     if hedge_venue == "tradexyz":
         hedge = VenueConf(
             key="hedge", kind="hl", label="XYZ",
-            symbol=symbol,
+            symbol=symbols["tradexyz"],
             fee_bps=float(_get(raw, "hedge", "taker_fee_bps", 1.0)),
             cap_usd=float(_get(raw, "hedge", "max_position_usd", 1000.0)),
             orders_per_min=int(_get(raw, "hedge", "max_orders_per_min", 120)),
@@ -324,7 +377,7 @@ def load_config(config_file: str = "config.yaml", env_file: str = ".env", *,
         hedge = VenueConf(
             key="hedge", kind="lighter",
             label="LIGHTER" if hedge_venue == "lighter" else "RH",
-            symbol=symbol,
+            symbol=symbols[hedge_venue],
             fee_bps=float(_get(raw, "hedge", "taker_fee_bps", 0.0)),
             cap_usd=float(_get(raw, "hedge", "max_position_usd", 1000.0)),
             orders_per_min=int(_get(raw, "hedge", "max_orders_per_min", 30)),
@@ -337,6 +390,7 @@ def load_config(config_file: str = "config.yaml", env_file: str = ".env", *,
     return Config(
         symbol=symbol,
         hedge_venue=hedge_venue,
+        symbols=symbols,
         entropy=entropy,
         hedge=hedge,
         midline_bps=float(thr["midline_bps"]),

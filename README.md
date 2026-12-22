@@ -151,6 +151,11 @@ errors), credentials in `.env`, and the markets on the command line
 (`--symbol`, `--hedge`). Full commented reference:
 [config.example.yaml](config.example.yaml). The essentials:
 
+When the two venues name the same symbol differently, add a `symbol.yaml`
+(copy `symbol.example.yaml`) mapping the `--symbol` name to each venue's real
+ticker. The mapping is case-sensitive and matches `--symbol` exactly; venues
+left out fall back to `--symbol` unchanged.
+
 | key | meaning | default |
 |---|---|---|
 | `thresholds.midline_bps` | premium center (measure it!) | — |
@@ -204,6 +209,7 @@ errors), credentials in `.env`, and the markets on the command line
 
 ```
 main.py                  entry point (--record-only, or live by default)
+symbol.yaml / symbol.example.yaml  per-venue symbol name mapping
 entropy_arb/config.py    YAML + .env contract, validation
 entropy_arb/book.py      order books + fee-aware crossing/sizing math
 entropy_arb/feeds.py     official HL ws + zkLighter ws book feeds

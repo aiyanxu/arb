@@ -18,6 +18,13 @@
 # 交易哪个市场不在本文件中配置——每次启动时用命令行参数显式指定：
 #     python3 main.py --symbol SNDK --hedge lighter-rh
 # Entropy 永远是其中一条腿；--hedge 选择对冲腿（三选一，见上表）。
+#
+# Venues can name the same symbol differently. If they disagree, add a
+# symbol.yaml (see symbol.example.yaml) mapping --symbol to each venue's
+# real ticker; venues left out fall back to --symbol unchanged.
+# 各交易所对同一品种的命名可能不一致。不一致时新增 symbol.yaml（见
+# symbol.example.yaml），把 --symbol 映射到各交易所的真实 ticker；未填写的
+# 交易所回退到 --symbol 原文。
 
 # ============================ THE SIGNAL / 信号 ============================
 # premium_bps = (Entropy price / hedge price - 1) * 10000

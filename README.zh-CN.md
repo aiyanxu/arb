@@ -138,6 +138,11 @@ uv run main.py --symbol SNDK --hedge lighter-rh
 交易市场由命令行指定（`--symbol`、`--hedge`）。完整的双语注释参考：
 [config.example.yaml](config.example.yaml)。核心项：
 
+当两个交易所对同一品种命名不一致时，新增 `symbol.yaml`（复制
+`symbol.example.yaml`），把 `--symbol` 映射到各交易所的真实 ticker。映射
+大小写敏感、与 `--symbol` 逐字符匹配；未填写的交易所回退到 `--symbol`
+原文。
+
 | 键 | 含义 | 默认值 |
 |---|---|---|
 | `thresholds.midline_bps` | 溢价中枢（必须实测！） | — |
@@ -188,6 +193,7 @@ uv run main.py --symbol SNDK --hedge lighter-rh
 
 ```
 main.py                  入口（--record-only，默认即实盘）
+symbol.yaml / symbol.example.yaml  跨交易所品种名映射
 entropy_arb/config.py    YAML + .env 配置契约与校验
 entropy_arb/book.py      订单簿 + 含手续费的套利规模计算
 entropy_arb/feeds.py     官方 HL ws + zkLighter ws 行情
