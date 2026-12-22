@@ -8,17 +8,25 @@
 # 本文件就是策略本身。密钥绝不放在这里（见 .env.example）。所有键名都会被校验：
 # 拼写错误会直接报错，而不是静默失效。
 #
-# WHICH MARKETS to trade is NOT in this file — you state it explicitly on
-# every start with command-line flags:
-#     python3 main.py --symbol SNDK --base entropy --hedge lighter-rh
-# --base is the reference leg (defaults to entropy); --hedge is the other:
+# WHICH MARKETS to trade can live here (markets: below) or on the command
+# line (--symbol/--base/--hedge). Command-line flags win over these values;
+# anything not given on the command line falls back to `markets:`.
+# 交易哪个市场可以写在这里（下方 markets:），也可以每次启动时用命令行参数
+# 指定（--symbol/--base/--hedge）。命令行参数优先于这里的值；命令行未给出的
+# 项回退到 markets:。
+#
 #   entropy      Entropy (Hyperliquid io dex)
 #   lighter      Lighter mainnet            (USDC, 0 bps taker)
 #   lighter-rh   Lighter Robinhood chain    (USDG, 0 bps taker)
 #   tradexyz     Hyperliquid trade.xyz dex  (USDC, ~1 bps taker)
-# 交易哪个市场不在本文件中配置——每次启动时用命令行参数显式指定：
-#     python3 main.py --symbol SNDK --base entropy --hedge lighter-rh
-# --base 是基准腿（默认 entropy）；--hedge 是另一条腿（二者不可相同）。
+#
+# --base is the reference leg (defaults to entropy); --hedge must differ.
+# --base 是基准腿（默认 entropy）；--hedge 必须与 base 不同。
+#
+#markets:
+#  symbol: SNDK            # the symbol traded on both venues / 两所共同交易的品种
+#  base: entropy           # reference leg (default: entropy) / 基准腿
+#  hedge: lighter-rh       # the other leg / 对冲腿
 #
 # Venues can name the same symbol differently. If they disagree, add a
 # symbol.yaml (see symbol.example.yaml) mapping --symbol to each venue's

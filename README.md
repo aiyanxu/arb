@@ -79,10 +79,19 @@ cp config.example.yaml config.yaml       # the strategy (thresholds, sizing, ris
 cp .env.example .env                     # credentials — required to trade
 ```
 
-The markets are **not** in the config file — you state them explicitly on
-every start: `--symbol` (traded on both venues), `--base` (reference leg,
-default `entropy`) and `--hedge` (one of the four venues; must differ from
-`--base`).
+The markets can be given on the command line — `--symbol` (traded on both
+venues), `--base` (reference leg, default `entropy`) and `--hedge` (one of
+the four venues; must differ from `--base`) — or in `config.yaml`:
+
+```yaml
+markets:
+  symbol: SNDK
+  base: entropy
+  hedge: lighter-rh
+```
+
+Command-line flags win over `markets:`; anything you leave off the command
+line falls back to the config value (base then defaults to `entropy`).
 
 There is **no paper mode** — the bot either collects data (`--record-only`)
 or trades live. Validate with recorded data and tiny position caps, not with

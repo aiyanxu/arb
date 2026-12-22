@@ -1,11 +1,12 @@
 """Configuration: strategy from a YAML file, credentials from .env, market
-selection (symbol + base/hedge venues) from the command line.
+selection (symbol + base/hedge venues) from the command line or config.yaml.
 
-The split is deliberate: config.yaml IS the strategy (thresholds, sizing,
-risk) and is safe to share/commit as an example; .env holds only secrets;
-which markets to trade is stated explicitly on every start (--symbol,
---base, --hedge). Every YAML key is validated against the schema below, so a
-typo is an error rather than a setting that silently does nothing.
+The split is deliberate: config.yaml holds the strategy (thresholds, sizing,
+risk) and MAY also name the markets under a `markets:` section; .env holds
+only secrets. Markets can be given on the command line (--symbol, --base,
+--hedge) or in `markets:` — command-line flags win, config fills in the rest.
+Every YAML key is validated against the schema below, so a typo is an error
+rather than a setting that silently does nothing.
 
 Threshold model (fixed numbers the user derives from recorded minute data):
 
@@ -173,6 +174,11 @@ class Config:
 
 # Schema: nested dict of key -> type (or nested dict). Unknown keys are errors.
 _SCHEMA: Dict[str, Any] = {
+    "markets": {
+        "symbol": str,
+        "base": str,
+        "hedge": str,
+    },
     "thresholds": {
         "midline_bps": float,
         "upper_bps": float,
@@ -354,8 +360,9 @@ def _make_venue_conf(role: str, venue_key: str, symbol: str,
 
 def load_config(config_file: str = "config.yaml", env_file: str = ".env",
                 symbol_file: str = "symbol.yaml", *,
-                symbol: str, base_venue: str = "entropy",
-                hedge_venue: str) -> Config:
+                symbol: Optional[str] = None,
+                base_venue: Optional[str] = None,
+                hedge_venue: Optional[str] = None) -> Config:
     load_dotenv(env_file)
     try:
         with open(config_file) as fh:
@@ -367,15 +374,30 @@ def load_config(config_file: str = "config.yaml", env_file: str = ".env",
             f"config.example.yaml 为 config.yaml 并修改")
     _validate(raw, _SCHEMA)
 
-    symbol = (symbol or "").strip()
+    # Markets resolve CLI-first, config-second, default last: an explicit
+    # --symbol/--base/--hedge beats the same key under `markets:`.
+    markets = raw.get("markets") or {}
+    symbol = (symbol or "").strip() or str(markets.get("symbol") or "").strip()
+    base_venue = (base_venue or "").strip() \
+        or str(markets.get("base") or "").strip() or "entropy"
+    hedge_venue = (hedge_venue or "").strip() \
+        or str(markets.get("hedge") or "").strip()
+
     if not symbol:
-        raise ConfigError("--symbol is required, e.g. --symbol SNDK / "
-                          "必须用 --symbol 指定交易品种")
+        raise ConfigError("symbol is required — pass --symbol or set "
+                          "markets.symbol in config.yaml, e.g. SNDK / "
+                          "必须用 --symbol 或 config.yaml 的 markets.symbol "
+                          "指定交易品种")
     for flag, v in (("--base", base_venue), ("--hedge", hedge_venue)):
         if v not in VENUES:
             raise ConfigError(
-                f"{flag} must be one of {list(VENUES)}, got {v!r} / "
-                f"{flag} 必须是 {list(VENUES)} 之一")
+                f"{flag} (or markets.{flag[2:]}) must be one of {list(VENUES)}, "
+                f"got {v!r} / {flag}（或 markets.{flag[2:]}）必须是 "
+                f"{list(VENUES)} 之一")
+    if not hedge_venue:
+        raise ConfigError("hedge venue is required — pass --hedge or set "
+                          "markets.hedge in config.yaml / 必须用 --hedge 或 "
+                          "config.yaml 的 markets.hedge 指定对冲腿")
     if base_venue == hedge_venue:
         raise ConfigError(
             "--base and --hedge must differ / --base 与 --hedge 必须不同")

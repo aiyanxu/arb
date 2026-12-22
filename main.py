@@ -7,11 +7,12 @@
     # LIVE trading: real orders, real money (needs .env credentials)
     python3 main.py --symbol SNDK --hedge lighter-rh
 
---symbol and --hedge are required on every start: the markets you trade are
-an explicit decision, not a config default. Add --cn for a Chinese-language
-dashboard. There is no paper mode. Collect data with --record-only, set
-your thresholds with tools/analyze.py, then go live with small position
-caps.
+Markets can be given on the command line (--symbol/--base/--hedge) or in
+config.yaml under `markets:`; command-line flags win over the config values,
+and missing pieces fall back to config (base defaults to entropy). Add --cn
+for a Chinese-language dashboard. There is no paper mode. Collect data with
+--record-only, set your thresholds with tools/analyze.py, then go live with
+small position caps.
 
 On a terminal the bot shows a live Rich dashboard (books, signal, positions,
 PnL, last executions) and writes log lines to logging.file; use
@@ -80,15 +81,18 @@ def main() -> None:
         description="Two-venue LIVE arbitrage: a base vs hedge venue picked "
                     "from entropy / Lighter mainnet / Lighter Robinhood / "
                     "trade.xyz. Without --record-only, real orders are sent.")
-    p.add_argument("--symbol", required=True,
-                   help="symbol traded on both venues, e.g. SNDK / "
-                        "两个交易所共同交易的品种")
-    p.add_argument("--base", default="entropy", choices=VENUES, metavar="VENUE",
-                   help=f"base venue (default: entropy), one of: "
-                        f"{', '.join(VENUES)} / 基准腿（默认 entropy），四选一")
-    p.add_argument("--hedge", required=True, choices=VENUES, metavar="VENUE",
-                   help=f"hedge venue, one of: {', '.join(VENUES)} / "
-                        f"对冲腿，四选一")
+    p.add_argument("--symbol", default=None,
+                   help="symbol traded on both venues, e.g. SNDK (defaults to "
+                        "markets.symbol) / 两个交易所共同交易的品种（缺省取 "
+                        "markets.symbol）")
+    p.add_argument("--base", default=None, choices=VENUES, metavar="VENUE",
+                   help=f"base venue, one of: {', '.join(VENUES)} (defaults to "
+                        f"markets.base, then entropy) / 基准腿（缺省取 "
+                        f"markets.base，再缺省 entropy），四选一")
+    p.add_argument("--hedge", default=None, choices=VENUES, metavar="VENUE",
+                   help=f"hedge venue, one of: {', '.join(VENUES)} (defaults "
+                        f"to markets.hedge) / 对冲腿（缺省取 markets.hedge），"
+                        f"四选一")
     p.add_argument("--config", default="config.yaml",
                    help="strategy config (default: config.yaml)")
     p.add_argument("--symbols", default="symbol.yaml",

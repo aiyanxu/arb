@@ -71,9 +71,19 @@ cp config.example.yaml config.yaml       # 策略配置（阈值、规模、风�
 cp .env.example .env                     # 密钥——交易必填
 ```
 
-交易哪个市场**不在**配置文件中——每次启动时用命令行参数显式指定：
+交易哪个市场既可以写在 `config.yaml` 里，也可以每次启动时用命令行参数指定——
 `--symbol`（两个交易所共同交易的品种）、`--base`（基准腿，默认 `entropy`）
-和 `--hedge`（四选一，且必须与 `--base` 不同）。
+和 `--hedge`（四选一，且必须与 `--base` 不同）：
+
+```yaml
+markets:
+  symbol: SNDK
+  base: entropy
+  hedge: lighter-rh
+```
+
+命令行参数优先于 `markets:`；命令行未给出的项回退到配置里的值（base 再缺省
+`entropy`）。
 
 本机器人**没有模拟盘**——要么采集数据（`--record-only`），要么实盘交易。
 请用采集的数据和最小的仓位上限来验证策略，而不是模拟成交。

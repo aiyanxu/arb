@@ -119,6 +119,66 @@ def test_bad_cli_markets():
     expect_error(MINIMAL, "--symbol", symbol="")
 
 
+def load_markets(yaml_text: str):
+    """Load config with markets resolved from the YAML (no CLI markets)."""
+    return load_config(
+        write_tmp(yaml_text), NO_ENV,
+        symbol_file=os.path.join(tempfile.gettempdir(),
+                                 "entropy-arb-no-such-symbols.yaml"))
+
+
+def test_markets_from_config():
+    cfg = load_markets("""
+markets:
+  symbol: SNDK
+  base: tradexyz
+  hedge: entropy
+""" + MINIMAL)
+    assert cfg.symbol == "SNDK"
+    assert cfg.base_venue == "tradexyz" and cfg.base.hl_dex == "xyz"
+    assert cfg.hedge_venue == "entropy" and cfg.hedge.hl_dex == "io"
+    assert cfg.symbols["tradexyz"] == "SNDK"
+
+
+def test_cli_overrides_config():
+    cfg = load_config(
+        write_tmp("""
+markets:
+  symbol: SNDK
+  base: tradexyz
+  hedge: entropy
+""" + MINIMAL), NO_ENV,
+        symbol_file=os.path.join(tempfile.gettempdir(),
+                                 "entropy-arb-no-such-symbols.yaml"),
+        symbol="OTHER", base_venue="entropy", hedge_venue="lighter")
+    assert cfg.symbol == "OTHER"
+    assert cfg.base_venue == "entropy"
+    assert cfg.hedge_venue == "lighter"
+
+
+def test_markets_default_base():
+    cfg = load_markets("markets:\n  symbol: SNDK\n  hedge: lighter\n" + MINIMAL)
+    assert cfg.base_venue == "entropy" and cfg.hedge_venue == "lighter"
+
+
+def expect_markets_error(yaml_text: str, needle: str):
+    try:
+        load_markets(yaml_text)
+    except ConfigError as e:
+        assert needle in str(e), f"{needle!r} not in {e}"
+        return
+    raise AssertionError(f"expected ConfigError containing {needle!r}")
+
+
+def test_markets_missing_pieces():
+    expect_markets_error("markets:\n  symbol: SNDK\n  base: entropy\n" + MINIMAL,
+                         "hedge")
+    expect_markets_error("markets:\n  base: entropy\n  hedge: lighter-rh\n"
+                         + MINIMAL, "symbol")
+    expect_markets_error("markets:\n  symbol: SNDK\n  base: binance\n"
+                         "  hedge: entropy\n" + MINIMAL, "--base")
+
+
 def test_missing_thresholds():
     expect_error("recorder:\n  enabled: true\n", "thresholds.")
 
