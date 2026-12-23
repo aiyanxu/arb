@@ -37,6 +37,9 @@ dev = [
     "pytest>=7.0",
 ]
 
+[project.scripts]
+arb = "entropy_arb.cli:main"
+
 [tool.setuptools]
 packages = ["entropy_arb"]
 

@@ -85,6 +85,10 @@ markets:
 命令行参数优先于 `markets:`；命令行未给出的项回退到配置里的值（base 再缺省
 `entropy`）。
 
+安装后（`uv sync`）同样的运行方式也可用 `arb` 命令：`arb live`（实盘）、
+`arb record`（采集数据）、`arb analyze`（阈值建议）。`python3 main.py …` 与
+`python3 tools/analyze.py` 仍是等价的薄包装，可继续使用。
+
 本机器人**没有模拟盘**——要么采集数据（`--record-only`），要么实盘交易。
 请用采集的数据和最小的仓位上限来验证策略，而不是模拟成交。
 

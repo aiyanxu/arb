@@ -93,6 +93,11 @@ markets:
 Command-line flags win over `markets:`; anything you leave off the command
 line falls back to the config value (base then defaults to `entropy`).
 
+Once installed (`uv sync`), the same runs are available as the `arb` command:
+`arb live` (trade), `arb record` (collect data), `arb analyze` (suggest
+thresholds). `python3 main.py …` and `python3 tools/analyze.py` remain as
+equivalent shims.
+
 There is **no paper mode** — the bot either collects data (`--record-only`)
 or trades live. Validate with recorded data and tiny position caps, not with
 simulated fills.
