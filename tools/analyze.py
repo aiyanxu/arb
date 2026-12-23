@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Analyze recorded minute data and suggest config.yaml thresholds.
 
-Reads the CSV written by the built-in recorder (logs/minutes.csv by default)
-and prints:
+Reads the DuckDB database written by the built-in recorder
+(logs/minutes.duckdb by default) and prints:
 
   * the premium distribution (midline candidates),
   * how often each candidate upper/lower band would have fired,
@@ -12,16 +12,18 @@ and prints:
 以及可直接粘贴进 config.yaml 的 thresholds 建议值。
 
 Usage:
-    python3 tools/analyze.py                    # logs/minutes.csv
-    python3 tools/analyze.py --csv path.csv --hours 24 --min-samples 10
+    python3 tools/analyze.py                    # logs/minutes.duckdb
+    python3 tools/analyze.py --db path.duckdb --hours 24 --min-samples 10
 """
 from __future__ import annotations
 
 import argparse
-import csv
 import math
+import os
 import sys
 import time
+
+import duckdb
 
 CANDIDATES = [1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 15.0, 20.0]
 
@@ -40,30 +42,29 @@ def pctl(sorted_vals: list, q: float) -> float:
 
 def load_rows(path: str, hours: float, min_samples: int) -> list:
     cutoff = time.time() - hours * 3600 if hours > 0 else 0.0
-    rows = []
-    with open(path, newline="") as fh:
-        for r in csv.DictReader(fh):
-            try:
-                if float(r["minute_ts"]) < cutoff:
-                    continue
-                if int(r["samples"]) < min_samples:
-                    continue
-                rows.append({
-                    "ts": float(r["minute_ts"]),
-                    "prem": float(r["premium_close_bps"]),
-                    "prem_mean": float(r["premium_mean_bps"]),
-                    "sell_max": float(r["sell_edge_max_bps"]),
-                    "buy_max": float(r["buy_edge_max_bps"]),
-                })
-            except (KeyError, ValueError):
-                continue
-    return rows
+    con = duckdb.connect(path, read_only=True)
+    try:
+        cur = con.execute("""
+            SELECT epoch(minute_ts) AS ts,
+                   premium_close_bps AS prem,
+                   premium_mean_bps  AS prem_mean,
+                   sell_edge_max_bps AS sell_max,
+                   buy_edge_max_bps  AS buy_max
+            FROM minutes
+            WHERE epoch(minute_ts) >= ? AND samples >= ?
+            ORDER BY minute_ts
+        """, [cutoff, min_samples])
+        return [{"ts": float(r[0]), "prem": float(r[1]),
+                 "prem_mean": float(r[2]), "sell_max": float(r[3]),
+                 "buy_max": float(r[4])} for r in cur.fetchall()]
+    finally:
+        con.close()
 
 
 def main() -> None:
     p = argparse.ArgumentParser(description="suggest thresholds from recorded "
                                             "minute data")
-    p.add_argument("--csv", default="logs/minutes.csv")
+    p.add_argument("--db", default="logs/minutes.duckdb")
     p.add_argument("--hours", type=float, default=0.0,
                    help="only use the last N hours (0 = all data)")
     p.add_argument("--min-samples", type=int, default=10,
@@ -75,15 +76,14 @@ def main() -> None:
                         "pass ~1.0 with a tradexyz hedge)")
     args = p.parse_args()
 
-    try:
-        rows = load_rows(args.csv, args.hours, args.min_samples)
-    except FileNotFoundError:
-        print(f"{args.csv} not found — run the bot (even --record-only) to "
+    if not os.path.exists(args.db):
+        print(f"{args.db} not found — run the bot (even --record-only) to "
               f"collect data first / 未找到数据文件，请先运行机器人采集数据",
               file=sys.stderr)
         sys.exit(1)
+    rows = load_rows(args.db, args.hours, args.min_samples)
     if len(rows) < 30:
-        print(f"only {len(rows)} usable minute(s) in {args.csv} — collect at "
+        print(f"only {len(rows)} usable minute(s) in {args.db} — collect at "
               f"least a few hours before trusting the numbers / 数据太少，"
               f"建议至少采集数小时", file=sys.stderr)
         if not rows:
@@ -95,9 +95,9 @@ def main() -> None:
     var = sum((x - mean) ** 2 for x in prem) / len(prem)
     median = pctl(prem, 50)
 
-    print(f"\n=== {args.csv}: {len(rows)} minutes over {span_h:.1f}h ===\n")
-    print("premium of Entropy over hedge, minute close (bps) / "
-          "Entropy 相对对冲腿的溢价:")
+    print(f"\n=== {args.db}: {len(rows)} minutes over {span_h:.1f}h ===\n")
+    print("premium of base over hedge, minute close (bps) / "
+          "base 相对对冲腿的溢价:")
     print(f"  mean {mean:+.2f}   std {math.sqrt(var):.2f}   "
           f"median {median:+.2f}")
     print(f"  p5 {pctl(prem, 5):+.2f}   p25 {pctl(prem, 25):+.2f}   "
@@ -116,7 +116,7 @@ def main() -> None:
     print(f"\nwith midline_bps = {midline:+.1f} (median) and {fees:.1f} bps "
           f"round-trip taker fees, minutes each band would have fired / "
           f"各档净阈值触发的分钟数:")
-    print(f"  {'band bps':>9} | {'SELL entropy':>17} | {'BUY entropy':>17}")
+    print(f"  {'band bps':>9} | {'SELL base':>17} | {'BUY base':>17}")
     print(f"  {'':>9} | {'minutes':>8} {'per day':>8} | "
           f"{'minutes':>8} {'per day':>8}")
     per_day = 24.0 / span_h if span_h > 0 else 0.0

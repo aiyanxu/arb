@@ -1,8 +1,9 @@
 """Automatic 1-minute orderbook data recorder.
 
 While the bot runs (live or --record-only), both venues' actual order books
-are sampled once per second and aggregated into one CSV row per minute.
-This is the dataset users analyze (tools/analyze.py) to choose
+are sampled once per second and aggregated into one row per minute in a
+single-file DuckDB database (logs/minutes.duckdb by default). This is the
+dataset users analyze (tools/analyze.py) to choose
 thresholds.midline_bps / upper_bps / lower_bps for config.yaml.
 
 Definitions (all in bps, fees NOT included — the engine adds fees on top):
@@ -25,7 +26,6 @@ written for minutes with at least one sample where both books were fresh;
 from __future__ import annotations
 
 import asyncio
-import csv
 import logging
 import math
 import os
@@ -33,16 +33,41 @@ import time
 from datetime import datetime, timezone
 from typing import Optional
 
+import duckdb
+
 from .book import OrderBook
 
 log = logging.getLogger("recorder")
 
-HEADER = ["minute_ts", "time_utc",
-          "base_bid", "base_ask", "hedge_bid", "hedge_ask",
-          "premium_open_bps", "premium_high_bps", "premium_low_bps",
-          "premium_close_bps", "premium_mean_bps", "premium_std_bps",
-          "sell_edge_mean_bps", "sell_edge_max_bps",
-          "buy_edge_mean_bps", "buy_edge_max_bps", "samples"]
+# Table column order (canonical; the INSERT mirrors this exact sequence).
+COLUMNS = ("minute_ts", "base_bid", "base_ask", "hedge_bid", "hedge_ask",
+           "premium_open_bps", "premium_high_bps", "premium_low_bps",
+           "premium_close_bps", "premium_mean_bps", "premium_std_bps",
+           "sell_edge_mean_bps", "sell_edge_max_bps",
+           "buy_edge_mean_bps", "buy_edge_max_bps", "samples")
+
+# minute_ts is the primary key: re-recording a minute overwrites it, so a
+# restart mid-minute never duplicates rows.
+_TABLE_DDL = """
+CREATE TABLE IF NOT EXISTS minutes (
+    minute_ts          TIMESTAMP PRIMARY KEY,
+    base_bid           DOUBLE,
+    base_ask           DOUBLE,
+    hedge_bid          DOUBLE,
+    hedge_ask          DOUBLE,
+    premium_open_bps   DOUBLE,
+    premium_high_bps   DOUBLE,
+    premium_low_bps    DOUBLE,
+    premium_close_bps  DOUBLE,
+    premium_mean_bps   DOUBLE,
+    premium_std_bps    DOUBLE,
+    sell_edge_mean_bps DOUBLE,
+    sell_edge_max_bps  DOUBLE,
+    buy_edge_mean_bps  DOUBLE,
+    buy_edge_max_bps   DOUBLE,
+    samples            INTEGER
+)
+"""
 
 
 class _MinuteAgg:
@@ -81,21 +106,18 @@ class _MinuteAgg:
         self.b_max = max(self.b_max, buy_edge)
         self.e_bid, self.e_ask, self.h_bid, self.h_ask = e_bid, e_ask, h_bid, h_ask
 
-    def row(self) -> list:
+    def row(self) -> tuple:
+        """One row of typed values (naive-UTC datetime + floats + int)."""
         mean = self.p_sum / self.n
         var = max(self.p_sumsq / self.n - mean * mean, 0.0)
         ts = self.minute * 60
-        return [ts,
-                datetime.fromtimestamp(ts, tz=timezone.utc)
-                .strftime("%Y-%m-%dT%H:%M:%SZ"),
-                f"{self.e_bid:.10g}", f"{self.e_ask:.10g}",
-                f"{self.h_bid:.10g}", f"{self.h_ask:.10g}",
-                f"{self.p_open:.3f}", f"{self.p_high:.3f}",
-                f"{self.p_low:.3f}", f"{self.p_close:.3f}",
-                f"{mean:.3f}", f"{math.sqrt(var):.3f}",
-                f"{self.s_sum / self.n:.3f}", f"{self.s_max:.3f}",
-                f"{self.b_sum / self.n:.3f}", f"{self.b_max:.3f}",
-                self.n]
+        return (datetime.fromtimestamp(ts, tz=timezone.utc).replace(tzinfo=None),
+                self.e_bid, self.e_ask, self.h_bid, self.h_ask,
+                self.p_open, self.p_high, self.p_low, self.p_close,
+                mean, math.sqrt(var),
+                self.s_sum / self.n, self.s_max,
+                self.b_sum / self.n, self.b_max,
+                self.n)
 
 
 class MinuteRecorder:
@@ -108,36 +130,30 @@ class MinuteRecorder:
         self.interval_sec = interval_sec
         self.rows_written = 0
         self._agg: Optional[_MinuteAgg] = None
-        self._fh = None
-        self._writer = None
+        self._con = None
 
     def _open(self) -> None:
         d = os.path.dirname(self.path)
         if d:
             os.makedirs(d, exist_ok=True)
-        if os.path.exists(self.path) and os.path.getsize(self.path) > 0:
-            # never append rows under a different schema's header
-            with open(self.path) as fh0:
-                if fh0.readline().strip() != ",".join(HEADER):
-                    log.warning("%s has an old header — rotated to %s.old",
-                                self.path, self.path)
-                    os.replace(self.path, self.path + ".old")
-        new = not os.path.exists(self.path) or os.path.getsize(self.path) == 0
-        self._fh = open(self.path, "a", newline="")
-        self._writer = csv.writer(self._fh)
-        if new:
-            self._writer.writerow(HEADER)
-            self._fh.flush()
+        legacy = os.path.splitext(self.path)[0] + ".csv"
+        if os.path.exists(legacy) and os.path.getsize(legacy) > 0:
+            log.warning("%s exists from an older CSV recorder — left in place; "
+                        "recording to DuckDB %s", legacy, self.path)
+        self._con = duckdb.connect(self.path)
+        self._con.execute(_TABLE_DDL)
         log.info("recording 1-minute orderbook data -> %s", self.path)
 
     def _flush_agg(self) -> None:
         if self._agg is None or self._agg.n == 0:
             self._agg = None
             return
-        if self._writer is None:
+        if self._con is None:
             self._open()
-        self._writer.writerow(self._agg.row())
-        self._fh.flush()
+        self._con.execute(
+            "INSERT OR REPLACE INTO minutes VALUES "
+            f"({', '.join(['?'] * len(COLUMNS))})",
+            self._agg.row())
         self.rows_written += 1
         self._agg = None
 
@@ -159,11 +175,11 @@ class MinuteRecorder:
         self._agg.add(e_bid, e_ask, h_bid, h_ask)
 
     def close(self) -> None:
-        """Flush the partial minute and close the file (call on shutdown)."""
+        """Flush the partial minute and close the DB (call on shutdown)."""
         self._flush_agg()
-        if self._fh is not None:
-            self._fh.close()
-            self._fh = self._writer = None
+        if self._con is not None:
+            self._con.close()
+            self._con = None
 
     async def run(self, stop: asyncio.Event) -> None:
         try:

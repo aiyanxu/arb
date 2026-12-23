@@ -15,6 +15,7 @@ dynamic = ["version"]
 # live trading additionally needs the `live` extra.
 dependencies = [
     "aiohttp>=3.9",
+    "duckdb>=1.0",
     "websockets>=12.0",
     "python-dotenv>=1.0",
     "PyYAML>=6.0",

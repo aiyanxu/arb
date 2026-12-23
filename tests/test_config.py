@@ -52,7 +52,7 @@ def test_example_config_loads():
     assert cfg.hedge.kind == "lighter"
     assert cfg.hedge.lighter_profile.chain_id == 466324
     assert cfg.base.symbol == "SNDK" and cfg.hedge.symbol == "SNDK"
-    assert cfg.recorder_enabled and cfg.recorder_csv
+    assert cfg.recorder_enabled and cfg.recorder_db
     assert cfg.dashboard and cfg.log_file
 
 
@@ -65,6 +65,7 @@ def test_minimal_defaults():
     assert cfg.hedge.lighter_profile.chain_id == 304
     assert cfg.take_fraction == 0.5          # defaults kick in
     assert cfg.recorder_enabled is True
+    assert cfg.recorder_db == "logs/minutes.duckdb"
 
 
 def test_tradexyz_hedge():
@@ -103,6 +104,9 @@ def test_unknown_key_rejected():
     # the old entropy section was renamed to base:
     expect_error("entropy:\n  dex: io\n" + MINIMAL,
                  "unknown config key 'entropy'")
+    # the old CSV recorder key was renamed to path:
+    expect_error("recorder:\n  csv: logs/minutes.csv\n" + MINIMAL,
+                 "unknown config key 'recorder.csv'")
 
 
 def test_markets_no_longer_config_keys():
